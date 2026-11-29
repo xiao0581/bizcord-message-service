@@ -1,3 +1,4 @@
+
 # File Upload Saga – Workflow Design and Implementation
 
 ## 1. Overview
@@ -48,7 +49,7 @@ A file larger than the remaining quota is rejected.
 | Channel Service | Update channel activity | Revert the channel update |
 | Saga Orchestrator | Coordinate workflow steps and failures | Trigger compensation commands |
 
-The four service handlers run inside the Message Microservice application for this laboratory exercise. They represent separate business responsibilities but are not deployed as independent microservices.
+The four service handlers run inside the Message Microservice application. They represent separate business responsibilities but are not deployed as independent microservices.
 
 RabbitMQ provides asynchronous communication between the handlers and the Orchestrator.
 
@@ -94,6 +95,15 @@ The normal workflow executes the following steps:
 | 3 | `CreateAttachmentMessage` | `AttachmentMessageCreated` |
 | 4 | `UpdateChannelActivity` | `ChannelActivityUpdated` |
 
+```mermaid
+flowchart TD
+    A[StartFileUploadSaga] --> B[Store Temporary File]
+    B --> C[Reserve Storage Quota]
+    C --> D[Create Attachment Message]
+    D --> E[Update Channel Activity]
+    E --> F[Completed]
+```
+
 The Orchestrator waits for the success event of each step before sending the next command.
 
 When all four steps succeed, the Saga state becomes:
@@ -104,7 +114,7 @@ No compensation is required.
 
 ## 6. Failure Scenario A – File Exceeds Storage Quota
 
-The main assignment scenario is a user attempting to upload a file larger than the available storage quota.
+The main scenario is a user attempting to upload a file larger than the available storage quota.
 
 The failure workflow is:
 
@@ -118,6 +128,15 @@ The failure workflow is:
 8. The File Handler removes the temporary file record.
 9. The File Handler publishes `TemporaryFileDeleted`.
 10. The Orchestrator changes the final Saga status to `Compensated`.
+
+```mermaid
+flowchart TD
+    A[StartFileUploadSaga] --> B[Store Temporary File]
+    B --> C[Reserve Storage Quota]
+    C --> D[StorageQuotaRejected]
+    D --> E[Delete Temporary File]
+    E --> F[Compensated]
+```
 
 In this scenario, no quota was successfully reserved and no message was created. Therefore, quota release and message retraction are not required.
 
@@ -144,6 +163,19 @@ The Orchestrator then performs compensations in reverse business order.
 | 2 | `RetractAttachmentMessage` | `AttachmentMessageRetracted` |
 | 3 | `ReleaseStorageQuota` | `StorageQuotaReleased` |
 | 4 | `DeleteTemporaryFile` | `TemporaryFileDeleted` |
+
+```mermaid
+flowchart TD
+    A[Store Temporary File] --> B[Reserve Storage Quota]
+    B --> C[Create Attachment Message]
+    C --> D[Update Channel Activity]
+    D --> E[ChannelActivityFailed]
+    E --> F[Revert Channel Activity]
+    F --> G[Retract Attachment Message]
+    G --> H[Release Storage Quota]
+    H --> I[Delete Temporary File]
+    I --> J[Compensated]
+```
 
 The Orchestrator moves to the next compensation only after the previous compensation reports success.
 
@@ -174,6 +206,24 @@ The Orchestrator also checks the expected `CurrentStep` and Saga status before p
 
 This helps avoid applying events that do not match the current workflow state.
 
+### Forward Transactions
+
+| Command | Success Event | Failure Event | Compensation |
+|---|---|---|---|
+| `StoreTemporaryFile` | `TemporaryFileStored` | `TemporaryFileFailed` | `DeleteTemporaryFile` |
+| `ReserveStorageQuota` | `StorageQuotaReserved` | `StorageQuotaRejected` | `ReleaseStorageQuota` |
+| `CreateAttachmentMessage` | `AttachmentMessageCreated` | `AttachmentMessageFailed` | `RetractAttachmentMessage` |
+| `UpdateChannelActivity` | `ChannelActivityUpdated` | `ChannelActivityFailed` | `RevertChannelActivity` |
+
+### Compensating Transactions
+
+| Command | Success Event | Failure Event |
+|---|---|---|
+| `DeleteTemporaryFile` | `TemporaryFileDeleted` | `TemporaryFileDeletionFailed` |
+| `ReleaseStorageQuota` | `StorageQuotaReleased` | `StorageQuotaReleaseFailed` |
+| `RetractAttachmentMessage` | `AttachmentMessageRetracted` | `AttachmentRetractionFailed` |
+| `RevertChannelActivity` | `ChannelActivityReverted` | `ChannelActivityRevertFailed` |
+
 ## 9. Saga State Persistence
 
 Saga state is represented by `FileUploadSagaState`.
@@ -195,7 +245,9 @@ The implementation uses `JsonFileUploadSagaStateRepository`, which writes Saga s
 
 This allows the Orchestrator to retrieve previously saved workflow progress.
 
-The JSON repository is intended for this laboratory exercise. It is not a production-grade distributed transaction store.
+The state is maintained by the coordinating Message Microservice because the Orchestrator owns the workflow decisions and compensation sequence.
+
+The JSON repository is intended for a local integration environment. It is not a production-grade distributed transaction store.
 
 ## 10. Saga Statuses
 
@@ -216,7 +268,7 @@ A failed business operation with successful compensation results in `Compensated
 
 RabbitMQ messages may be delivered more than once, so handlers should avoid repeating business effects.
 
-Examples implemented in the exercise include:
+Examples implemented include:
 
 - Preventing duplicate file storage records.
 - Avoiding duplicate storage quota reservations.
@@ -225,7 +277,7 @@ Examples implemented in the exercise include:
 - Treating repeated deletion of an already absent file as successful.
 - Avoiding repeated quota release.
 
-These protections use in-memory data structures and are suitable for demonstrating the principle.
+These protections use in-memory data structures.
 
 They do not provide complete duplicate-message protection across application restarts or multiple instances.
 
@@ -350,6 +402,240 @@ Three manually verified scenarios succeeded:
 2. Storage quota rejection followed by file cleanup.
 3. Channel update failure followed by four compensating operations.
 
-The project demonstrates how a distributed workflow can recover from partial business failures without relying on a single database transaction across all services.
+The implementation demonstrates how a distributed workflow can recover from partial business failures without relying on a single database transaction across all services.
 
-The main lesson is that **a Saga coordinates local transactions and compensating actions to achieve business-level eventual consistency**.
+A Saga coordinates local transactions and compensating actions to achieve business-level eventual consistency.
+
+## 16. Reproducible Integration Verification
+
+### Prerequisites
+
+Start Vault, RabbitMQ and the Message Microservice according to the root README.
+
+The Message Microservice must run in the Development environment to enable the channel failure simulation endpoint.
+
+Run the tests in an isolated local environment without other active Saga workflows because the failure simulation affects the next new channel update.
+
+The simulated storage quota is 10 MiB per user.
+
+Each test uses a new user identifier and channel identifier to avoid interference from previous test executions.
+
+### Verification Script
+
+Run the following PowerShell script from the repository root.
+
+```powershell
+$baseUrl = "http://localhost:8080"
+
+function Start-UploadSaga {
+    param (
+        [string]$FileName,
+        [long]$FileSizeBytes
+    )
+
+    $body = @{
+        userId = [Guid]::NewGuid().ToString()
+        channelId = [Guid]::NewGuid().ToString()
+        fileName = $FileName
+        fileSizeBytes = $FileSizeBytes
+        content = "Saga integration verification"
+    } | ConvertTo-Json
+
+    $response = Invoke-WebRequest `
+        -UseBasicParsing `
+        -Uri "$baseUrl/api/sagas/file-upload" `
+        -Method Post `
+        -ContentType "application/json" `
+        -Body $body `
+        -TimeoutSec 30 `
+        -ErrorAction Stop
+
+    if ([int]$response.StatusCode -ne 202) {
+        throw "Expected HTTP 202 Accepted."
+    }
+
+    $result = $response.Content | ConvertFrom-Json
+
+    if (-not $result.sagaId) {
+        throw "Saga identifier is missing."
+    }
+
+    return $result.sagaId
+}
+
+function Wait-SagaResult {
+    param (
+        [string]$SagaId
+    )
+
+    $deadline = (Get-Date).AddSeconds(60)
+
+    while ((Get-Date) -lt $deadline) {
+
+        try {
+            $state = Invoke-RestMethod `
+                -Uri "$baseUrl/api/sagas/file-upload/$SagaId" `
+                -Method Get `
+                -TimeoutSec 5 `
+                -ErrorAction Stop
+
+            if ($state.status -in @(
+                "Completed",
+                "Compensated",
+                "CompensationFailed"
+            )) {
+                return $state
+            }
+        }
+        catch {
+            if ($null -eq $_.Exception.Response -or
+                [int]$_.Exception.Response.StatusCode -ne 404) {
+                throw
+            }
+        }
+
+        Start-Sleep -Seconds 1
+    }
+
+    throw "Saga did not reach a terminal state: $SagaId"
+}
+
+function Assert-SagaState {
+    param (
+        [string]$Name,
+        $State,
+        [hashtable]$Expected
+    )
+
+    foreach ($property in $Expected.Keys) {
+
+        if ($State.PSObject.Properties.Name -notcontains $property) {
+            throw "$Name failed: Missing property $property."
+        }
+
+        if ($State.$property -ne $Expected[$property]) {
+            throw "$Name failed: Unexpected value for $property."
+        }
+    }
+
+    Write-Host "PASS: $Name" -ForegroundColor Green
+
+    $State | ConvertTo-Json -Depth 10
+}
+
+# Test 1: Successful upload.
+
+Write-Host "`n=== Test 1: Successful Upload ==="
+
+$sagaId = Start-UploadSaga `
+    -FileName "successful-upload.jpg" `
+    -FileSizeBytes 4194304
+
+$result = Wait-SagaResult -SagaId $sagaId
+
+Assert-SagaState `
+    -Name "Successful upload" `
+    -State $result `
+    -Expected @{
+        status = "Completed"
+        fileStored = $true
+        quotaReserved = $true
+        messageCreated = $true
+        channelUpdated = $true
+        fileDeleted = $false
+        quotaReleased = $false
+        messageRetracted = $false
+        channelReverted = $false
+        lastError = $null
+    }
+
+# Test 2: Storage quota rejection.
+
+Write-Host "`n=== Test 2: Storage Quota Rejected ==="
+
+$sagaId = Start-UploadSaga `
+    -FileName "oversized-file.mp4" `
+    -FileSizeBytes 20971520
+
+$result = Wait-SagaResult -SagaId $sagaId
+
+Assert-SagaState `
+    -Name "Storage quota compensation" `
+    -State $result `
+    -Expected @{
+        status = "Compensated"
+        fileStored = $true
+        quotaReserved = $false
+        messageCreated = $false
+        channelUpdated = $false
+        fileDeleted = $true
+        lastError = "Storage quota exceeded."
+    }
+
+# Test 3: Channel update failure.
+
+Write-Host "`n=== Test 3: Channel Update Failure ==="
+
+Invoke-RestMethod `
+    -Uri "$baseUrl/api/sagas/testing/fail-next-channel-update" `
+    -Method Post `
+    -TimeoutSec 15 `
+    -ErrorAction Stop | Out-Null
+
+$sagaId = Start-UploadSaga `
+    -FileName "channel-failure.jpg" `
+    -FileSizeBytes 2097152
+
+$result = Wait-SagaResult -SagaId $sagaId
+
+Assert-SagaState `
+    -Name "Channel failure compensation" `
+    -State $result `
+    -Expected @{
+        status = "Compensated"
+        fileStored = $true
+        quotaReserved = $true
+        messageCreated = $true
+        channelUpdated = $false
+        channelReverted = $true
+        messageRetracted = $true
+        quotaReleased = $true
+        fileDeleted = $true
+        lastError = "Simulated failure after channel update."
+    }
+
+Write-Host "`nPASS: All three Saga scenarios." -ForegroundColor Green
+```
+
+### Expected Results
+
+| Scenario | Expected Status | Expected Compensation |
+|---|---|---|
+| Successful 4 MiB upload | Completed | None |
+| Oversized 20 MiB upload | Compensated | Delete temporary file |
+| Channel update failure | Compensated | Revert channel, retract message, release quota, delete file |
+
+Expected successful output:
+
+```text
+PASS: Successful upload
+PASS: Storage quota compensation
+PASS: Channel failure compensation
+PASS: All three Saga scenarios.
+```
+
+### Interpretation
+
+HTTP 202 Accepted confirms that the Saga start command was published, not that the workflow completed.
+
+Polling the status endpoint accounts for asynchronous processing.
+
+A Compensated result represents a failed forward workflow whose required compensating operations completed successfully.
+
+Forward transaction flags record historical successes, while compensation flags record subsequent reversal operations.
+
+The verification script checks persisted workflow state and reported compensation outcomes.
+
+It does not independently inspect the internal data store of every simulated service.
+
+The historical manual test results in Section 13 are separate from this reproducible verification procedure.

@@ -19,7 +19,7 @@ public class MessageSubscriber : BackgroundService
      async message =>
      {
          Console.WriteLine(
-             $"收到消息: {message.AuthorId} - {message.Content}"
+             $"Received message: {message.AuthorId} - {message.Content}"
          );
 
          await Task.CompletedTask;

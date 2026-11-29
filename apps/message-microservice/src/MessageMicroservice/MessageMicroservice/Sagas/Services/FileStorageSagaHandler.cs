@@ -5,7 +5,7 @@ using SharedModels.Sagas;
 
 namespace MessageMicroservice.Sagas.Services;
 
-// Simulates temporary file storage for the Saga lab.
+// Simulates temporary file storage for file upload workflows.
 public sealed class FileStorageSagaHandler
 {
     private readonly IMessageClient _messageClient;

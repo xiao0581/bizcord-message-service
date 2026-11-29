@@ -4,7 +4,7 @@ using SharedModels.Sagas;
 
 namespace MessageMicroservice.Sagas.Services;
 
-// Simulates channel activity management for the Saga lab.
+// Simulates channel activity management for file upload workflows.
 public sealed class ChannelSagaHandler
 {
     private readonly IMessageClient _messageClient;

@@ -4,7 +4,7 @@ using SharedModels.Sagas;
 
 namespace MessageMicroservice.Sagas.Services;
 
-// Simulates storage quota management for the Saga lab.
+// Simulates per-user storage quota management.
 public sealed class StorageQuotaSagaHandler
 {
     private readonly IMessageClient _messageClient;
