@@ -13,7 +13,7 @@ public sealed class AttachmentMessageSagaHandler
     private readonly IMessageRepository _repository;
     private readonly IMessageClient _messageClient;
 
-    // Tracks messages created by each Saga in this lab.
+    // Tracks messages created by each Saga instance.
     private readonly Dictionary<Guid, MessageProgress> _messagesBySaga = new();
 
     // Prevents a compensated Saga from recreating its message.
@@ -69,7 +69,7 @@ public sealed class AttachmentMessageSagaHandler
                 try
                 {
                     // The current Message entity has no attachment field.
-                    // Store a file reference in the content for this lab.
+                    // Store the file reference within the message content.
                     string content = string.IsNullOrWhiteSpace(
                         command.Content)
                         ? $"[Attachment: {command.FileId}]"

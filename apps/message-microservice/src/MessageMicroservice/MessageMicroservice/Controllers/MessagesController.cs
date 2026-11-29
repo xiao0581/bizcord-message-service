@@ -1,10 +1,11 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using MessageMicroservice.Application.Interfaces;
 using MessageMicroservice.Domain.Entities;
 using MessageMicroservice.Messaging;
 using MessageMicroservice.Messages;
 using MessageMicroservice.Contracts.Requests;
-
 
 namespace MessageMicroservice.Controllers;
 
@@ -26,8 +27,8 @@ public class MessagesController : ControllerBase
     // GET: api/messages
     [HttpGet]
     public IActionResult GetAll(
-      [FromHeader(Name = "X-UserId")] string? userId,
-      [FromHeader(Name = "X-Role")] string? role)
+        [FromHeader(Name = "X-UserId")] string? userId,
+        [FromHeader(Name = "X-Role")] string? role)
     {
         Console.WriteLine($"Gateway UserId: {userId}");
         Console.WriteLine($"Gateway Role: {role}");
@@ -53,7 +54,8 @@ public class MessagesController : ControllerBase
 
     // POST: api/messages
     [HttpPost]
-    public async Task<IActionResult> Create(CreateMessageRequest request)
+    public async Task<IActionResult> Create(
+        CreateMessageRequest request)
     {
         var message = new Message
         {
@@ -64,7 +66,8 @@ public class MessagesController : ControllerBase
 
         try
         {
-            var createdMessage = await _messageService.CreateAsync(message);
+            var createdMessage =
+                await _messageService.CreateAsync(message);
 
             return CreatedAtAction(
                 nameof(GetById),
@@ -107,7 +110,9 @@ public class MessagesController : ControllerBase
     }
 
     // POST: api/messages/publish
+    // Restrict direct event publishing to authenticated internal services.
     [HttpPost("publish")]
+    [Authorize(Policy = "InternalServiceOnly")]
     public async Task<IActionResult> Publish(MessageSent message)
     {
         await _messageClient.PublishAsync(message);

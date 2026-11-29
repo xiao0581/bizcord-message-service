@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace MessageMicroservice.Sagas;
 
-// Persists Saga state as JSON files for the local lab.
+// Persists Saga state in local JSON files.
 public sealed class JsonFileUploadSagaStateRepository
     : IFileUploadSagaStateRepository
 {

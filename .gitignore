@@ -8,3 +8,21 @@ obj/
 
 *.user
 *.suo
+# Local development and sensitive files
+.idea/
+TestResults/
+CopilotIndices/
+*.wsuo
+*.userosscache
+*.sln.docstates
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+.vault-token
+vault-data/
+saga-state/
+node_modules/
